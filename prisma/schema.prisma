@@ -1,0 +1,707 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MANAGER
+  SUPPORT
+  DRIVER
+  USER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum DriverStatus {
+  ONLINE
+  OFFLINE
+  BUSY
+  AWAY
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum TripStatus {
+  PENDING
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  CLOSED
+}
+
+enum NotificationType {
+  EMAIL
+  SMS
+  PUSH
+  IN_APP
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum TripType {
+  STANDARD
+  PREMIUM
+  POOL
+  DELIVERY
+}
+
+enum TripCancellationSource {
+  USER
+  DRIVER
+  SYSTEM
+  ADMIN
+}
+
+// ============================================
+// BASE MODELS
+// ============================================
+
+model User {
+  id                    String      @id @default(uuid())
+  email                 String      @unique
+  phone                 String?     @unique
+  passwordHash          String
+  firstName             String
+  lastName              String
+  role                  UserRole    @default(USER)
+  status                UserStatus  @default(PENDING_VERIFICATION)
+  emailVerified         Boolean     @default(false)
+  phoneVerified         Boolean     @default(false)
+  lastLoginAt           DateTime?
+  refreshToken          String?
+  refreshTokenExpiresAt DateTime?
+  
+  // Audit fields
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+  createdBy             String?
+  updatedBy             String?
+  deletedAt             DateTime?
+  
+  // Relations
+  permissions           PermissionAssignment[]
+  auditLogs             AuditLog[]  @relation("UserAuditLogs")
+  createdTrips          Trip[]      @relation("UserTrips")
+  createdDisputes       Dispute[]   @relation("UserDisputes")
+  notifications         Notification[]
+  profile               UserProfile?
+  addresses             UserAddress[]
+  devices               UserDevice[]
+  preference            UserPreference?
+  roles                 UserRole[]
+  
+  @@index([email])
+  @@index([phone])
+  @@index([role])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  resource    String
+  action      String
+  
+  // Audit fields
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?
+  updatedBy   String?
+  deletedAt   DateTime?
+  
+  // Relations
+  assignments     PermissionAssignment[]
+  rolePermissions RolePermission[]
+  
+  @@index([resource, action])
+  @@index([deletedAt])
+  @@map("permissions")
+}
+
+model PermissionAssignment {
+  id           String   @id @default(uuid())
+  userId       String
+  permissionId String
+  
+  // Audit fields
+  createdAt    DateTime @default(now())
+  createdBy   String?
+  
+  // Relations
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, permissionId])
+  @@index([userId])
+  @@index([permissionId])
+  @@map("permission_assignments")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  priority    Int      @default(0)
+  isDefault   Boolean  @default(false)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?
+  updatedBy   String?
+  deletedAt   DateTime?
+
+  permissions RolePermission[]
+  userRoles   UserRole[]
+
+  @@index([deletedAt])
+  @@map("roles")
+}
+
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  permissionId String
+
+  createdAt    DateTime   @default(now())
+  createdBy    String?
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id         String   @id @default(uuid())
+  userId     String
+  roleId     String
+  assignedAt DateTime @default(now())
+  assignedBy String?
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+  @@index([userId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model Driver {
+  id              String       @id @default(uuid())
+  userId          String       @unique
+  licenseNumber   String       @unique
+  licenseExpiry   DateTime
+  vehicleType     String
+  vehicleNumber   String       @unique
+  vehicleId       String?
+  status          DriverStatus @default(PENDING_VERIFICATION)
+  isOnline        Boolean      @default(false)
+  currentLat      Float?
+  currentLng      Float?
+  lastLocationUpdate DateTime?
+  rating          Float?       @default(0)
+  totalTrips      Int          @default(0)
+  totalEarnings   Decimal      @default(0)
+  
+  // Audit fields
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  createdBy       String?
+  updatedBy       String?
+  deletedAt       DateTime?
+  
+  // Relations
+  documents       DriverDocument[]
+  trips           Trip[]
+  disputes        Dispute[]
+  shifts          DriverShift[]
+  payouts         DriverPayout[]
+  vehicle         Vehicle?     @relation(fields: [vehicleId], references: [id])
+  
+  @@index([userId])
+  @@index([status])
+  @@index([isOnline])
+  @@index([deletedAt])
+  @@map("drivers")
+}
+
+model DriverDocument {
+  id          String         @id @default(uuid())
+  driverId    String
+  documentType String
+  documentUrl String
+  status      DocumentStatus @default(PENDING)
+  expiryDate  DateTime?
+  rejectionReason String?
+  
+  // Audit fields
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  createdBy   String?
+  updatedBy   String?
+  deletedAt   DateTime?
+  
+  // Relations
+  driver      Driver         @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  
+  @@index([driverId])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("driver_documents")
+}
+
+model Trip {
+  id              String        @id @default(uuid())
+  userId          String
+  driverId        String?
+  pickupAddress   String
+  pickupLat       Float
+  pickupLng       Float
+  dropoffAddress  String
+  dropoffLat      Float
+  dropoffLng      Float
+  distance        Float
+  duration        Int
+  fare            Decimal
+  surgeMultiplier Decimal       @default(1)
+  tripType        TripType      @default(STANDARD)
+  status          TripStatus    @default(PENDING)
+  startedAt       DateTime?
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  cancellationReason String?
+  cancellationSource TripCancellationSource?
+  notes           String?
+  
+  // Audit fields
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  createdBy       String?
+  updatedBy       String?
+  deletedAt       DateTime?
+  
+  // Relations
+  user            User          @relation("UserTrips", fields: [userId], references: [id])
+  driver          Driver?       @relation(fields: [driverId], references: [id])
+  payments        Payment[]
+  disputes        Dispute[]
+  events          TripEvent[]
+  waypoints       TripWaypoint[]
+  
+  @@index([userId])
+  @@index([driverId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([deletedAt])
+  @@map("trips")
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  tripId        String
+  amount        Decimal
+  currency      String        @default("USD")
+  paymentMethod String
+  transactionId String?       @unique
+  status        PaymentStatus @default(PENDING)
+  processedAt   DateTime?
+  
+  // Audit fields
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  createdBy     String?
+  updatedBy     String?
+  deletedAt     DateTime?
+  
+  // Relations
+  trip          Trip          @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  
+  @@index([tripId])
+  @@index([transactionId])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("payments")
+}
+
+model Dispute {
+  id          String       @id @default(uuid())
+  tripId      String
+  userId      String
+  driverId    String?
+  title       String
+  description String
+  status      DisputeStatus @default(OPEN)
+  resolution  String?
+  resolvedAt  DateTime?
+  resolvedBy  String?
+  
+  // Audit fields
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  createdBy   String?
+  updatedBy   String?
+  deletedAt   DateTime?
+  
+  // Relations
+  trip        Trip         @relation(fields: [tripId], references: [id])
+  user        User         @relation("UserDisputes", fields: [userId], references: [id])
+  driver      Driver?      @relation(fields: [driverId], references: [id])
+  evidence    DisputeEvidence[]
+  
+  @@index([tripId])
+  @@index([userId])
+  @@index([driverId])
+  @@index([status])
+  @@index([deletedAt])
+  @@map("disputes")
+}
+
+model DisputeEvidence {
+  id          String   @id @default(uuid())
+  disputeId   String
+  fileUrl     String
+  fileType    String
+  description String?
+  
+  // Audit fields
+  createdAt   DateTime @default(now())
+  createdBy   String?
+  
+  // Relations
+  dispute     Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  
+  @@index([disputeId])
+  @@map("dispute_evidence")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  metadata  String?          // JSON string
+  
+  // Audit fields
+  createdAt DateTime         @default(now())
+  
+  // Relations
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  action      String
+  resource    String
+  resourceId  String?
+  changes     String?  // JSON string for before/after
+  ipAddress   String?
+  userAgent   String?
+  
+  // Audit fields
+  createdAt   DateTime @default(now())
+  
+  // Relations
+  user        User?    @relation("UserAuditLogs", fields: [userId], references: [id])
+  
+  @@index([userId])
+  @@index([resource, resourceId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Setting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String
+  description String?
+  category    String
+  
+  // Audit fields
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  updatedBy   String?
+  
+  @@index([category])
+  @@map("settings")
+}
+
+model AdminKpiSnapshot {
+  id                 String   @id @default(uuid())
+  label              String
+  range              String   // e.g., daily, weekly, custom
+  startDate          DateTime
+  endDate            DateTime
+  totalTrips         Int
+  completedTrips     Int
+  cancelledTrips     Int
+  totalRevenue       Decimal
+  driverEarnings     Decimal
+  newUsers           Int
+  activeDrivers      Int
+  averageRating      Float
+  surgePercentage    Float
+  supportTickets     Int
+  metadata           Json?
+
+  createdAt          DateTime @default(now())
+  createdBy          String?
+
+  @@index([range, startDate, endDate])
+  @@map("admin_kpi_snapshots")
+}
+
+model Vehicle {
+  id          String   @id @default(uuid())
+  driverId    String?
+  make        String
+  model       String
+  year        Int
+  color       String?
+  licensePlate String  @unique
+  type        String   @default("Sedan")
+  capacity    Int      @default(4)
+  features    Json?
+  insuranceExpiry DateTime?
+  registrationExpiry DateTime?
+  isActive    Boolean  @default(true)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?
+  updatedBy   String?
+  deletedAt   DateTime?
+
+  driver      Driver?  @relation(fields: [driverId], references: [id])
+
+  @@index([driverId])
+  @@index([type])
+  @@index([deletedAt])
+  @@map("vehicles")
+}
+
+model DriverShift {
+  id            String   @id @default(uuid())
+  driverId      String
+  startedAt     DateTime
+  endedAt       DateTime?
+  totalTrips    Int      @default(0)
+  totalEarnings Decimal  @default(0)
+  status        String   @default("OPEN")
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdBy     String?
+  updatedBy     String?
+
+  driver        Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@index([status])
+  @@map("driver_shifts")
+}
+
+model DriverPayout {
+  id            String   @id @default(uuid())
+  driverId      String
+  amount        Decimal
+  currency      String   @default("USD")
+  payoutDate    DateTime
+  payoutMethod  String   @default("BANK_TRANSFER")
+  reference     String?  @unique
+  status        String   @default("PENDING")
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  createdBy     String?
+  updatedBy     String?
+
+  driver        Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@index([status])
+  @@map("driver_payouts")
+}
+
+model TripEvent {
+  id          String   @id @default(uuid())
+  tripId      String
+  eventType   String
+  description String?
+  recordedAt  DateTime @default(now())
+  metadata    Json?
+
+  trip        Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+  @@index([eventType])
+  @@map("trip_events")
+}
+
+model TripWaypoint {
+  id          String   @id @default(uuid())
+  tripId      String
+  sequence    Int
+  latitude    Float
+  longitude   Float
+  capturedAt  DateTime @default(now())
+
+  trip        Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@unique([tripId, sequence])
+  @@index([tripId])
+  @@map("trip_waypoints")
+}
+model UserProfile {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  dateOfBirth        DateTime?
+  gender             Gender?  @default(PREFER_NOT_TO_SAY)
+  preferredLanguage  String?  @default("en")
+  avatarUrl          String?
+  rating             Float    @default(5)
+  totalTrips         Int      @default(0)
+  totalSpend         Decimal  @default(0)
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  marketingOptIn     Boolean  @default(false)
+  lastRideAt         DateTime?
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  createdBy          String?
+  updatedBy          String?
+
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([gender])
+  @@map("user_profiles")
+}
+
+model UserAddress {
+  id             String    @id @default(uuid())
+  userId         String
+  label          String?
+  addressLine1   String
+  addressLine2   String?
+  city           String
+  state          String?
+  country        String
+  postalCode     String?
+  latitude       Float?
+  longitude      Float?
+  isPrimary      Boolean   @default(false)
+
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  createdBy      String?
+  updatedBy      String?
+  deletedAt      DateTime?
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([city])
+  @@index([deletedAt])
+  @@map("user_addresses")
+}
+
+model UserDevice {
+  id             String    @id @default(uuid())
+  userId         String
+  deviceType     String
+  deviceToken    String
+  platform       String
+  osVersion      String?
+  appVersion     String?
+  lastActiveAt   DateTime? @default(now())
+  isActive       Boolean   @default(true)
+
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([deviceToken])
+  @@map("user_devices")
+}
+
+model UserPreference {
+  id                 String   @id @default(uuid())
+  userId             String   @unique
+  preferredPayment   String?  @default("CARD")
+  ridePreferences    Json?
+  accessibilityNeeds Json?
+  communicationPrefs Json?
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  updatedBy          String?
+
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
